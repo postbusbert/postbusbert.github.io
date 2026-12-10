@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101820">
+<title>BBQ Temperatuur</title>
+<style>
+:root{color-scheme:dark;--bg:#101820;--card:#1b2732;--line:#314252;--muted:#a9bac8;--text:#f4f8fb;--accent:#8bd3ff;--good:#78d6a0;--bad:#ffbd75}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#203343 0,#101820 58%);color:var(--text);font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{width:min(100%,520px);margin:0 auto;padding:calc(22px + env(safe-area-inset-top)) 18px calc(22px + env(safe-area-inset-bottom))}
+header{text-align:center;margin:8px 0 25px}
+h1{font-size:23px;letter-spacing:.2px;margin:0;font-weight:750}
+.sub{font-size:13px;color:var(--muted);margin:5px 0 0}
+.status{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--muted);font-size:13px;margin:0 0 18px}
+.dot{width:8px;height:8px;border-radius:50%;background:#8795a1;box-shadow:0 0 0 4px #8795a122}
+.dot.on{background:var(--good);box-shadow:0 0 0 4px #78d6a022}
+.temps{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.probe{background:linear-gradient(155deg,#233342,#19242e);border:1px solid var(--line);border-radius:20px;padding:20px 12px 22px;text-align:center;min-width:0;box-shadow:0 12px 28px #0003}
+.probe-label{font-size:14px;color:var(--muted);font-weight:650;letter-spacing:1.3px;text-transform:uppercase}
+.value{font-size:clamp(48px,15vw,72px);line-height:1.15;font-weight:760;letter-spacing:-3px;margin:14px 0 4px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.unit{font-size:24px;letter-spacing:-.5px;color:var(--muted);font-weight:550}
+.hint{font-size:12px;color:var(--muted);min-height:18px}
+.controls{margin:20px 0 0;text-align:center}
+button{width:100%;border:0;border-radius:13px;background:var(--accent);color:#07131c;padding:15px 18px;font-size:16px;font-weight:750;box-shadow:0 8px 20px #0003}
+button:active{transform:scale(.99)}
+button:disabled{opacity:.55}
+.secondary{background:#304657;color:var(--text);margin-top:9px}
+.help{margin:16px 8px 0;text-align:center;font-size:12px;line-height:1.5;color:var(--muted)}
+.error{color:var(--bad)}
+@media(max-width:350px){main{padding-left:12px;padding-right:12px}.temps{gap:8px}.probe{padding:18px 6px}.value{font-size:46px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>BBQ Thermometer</h1>
+<p class="sub">Live temperaturen · twee probes</p>
+</header>
+<div class="status"><span id="dot" class="dot"></span><span id="status">Niet verbonden</span></div>
+<section class="temps" aria-label="Probe temperaturen">
+  <article class="probe">
+    <div class="probe-label">Probe 1</div>
+    <div class="value"><span id="p1">—</span><span class="unit">°C</span></div>
+    <div class="hint" id="p1hint">Wacht op meting</div>
+  </article>
+  <article class="probe">
+    <div class="probe-label">Probe 2</div>
+    <div class="value"><span id="p2">—</span><span class="unit">°C</span></div>
+    <div class="hint" id="p2hint">Wacht op meting</div>
+  </article>
+</section>
+<div class="controls">
+  <button id="connect">Verbind thermometer</button>
+  <button id="disconnect" class="secondary" disabled>Verbreek verbinding</button>
+  <p class="help" id="help">Open deze pagina in Chrome op Android. Zet Bluetooth aan en kies je ICSKY-thermometer.</p>
+</div>
+</main>
+<script>
+const SERVICE=0x1000,CHARACTERISTIC=0x1002;
+const $=id=>document.getElementById(id);
+let device=null, characteristic=null;
+function status(message,connected=false,error=false){
+  $('status').textContent=message;
+  $('dot').className=connected?'dot on':'dot';
+  $('status').className=error?'error':'';
+}
+function decodeBcdFahrenheit(data,offset){
+  if(data.length<offset+2)return null;
+  const a=data[offset],b=data[offset+1];
+  const digits=[a>>4,a&15,b>>4,b&15];
+  if(digits.some(d=>d>9))return null;
+  return (digits[0]*1000+digits[1]*100+digits[2]*10+digits[3])/10;
+}
+function showTemperatures(view){
+  const data=new Uint8Array(view.buffer,view.byteOffset,view.byteLength);
+  // P1: bytes 8–9 (1-based); P2: bytes 10–11 (1-based).
+  const p1F=decodeBcdFahrenheit(data,7),p2F=decodeBcdFahrenheit(data,9);
+  const p1C=p1F===null?null:(p1F-32)*5/9;
+  const p2C=p2F===null?null:(p2F-32)*5/9;
+  $('p1').textContent=p1C===null?'—':String(Math.round(p1C));
+  $('p2').textContent=p2C===null?'—':String(Math.round(p2C));
+  $('p1hint').textContent=p1F===null?'Geen geldige meting':'Actuele meting';
+  $('p2hint').textContent=p2F===null?'Geen geldige meting':'Actuele meting';
+}
+async function connect(){
+  if(!navigator.bluetooth){status('Bluetooth niet beschikbaar in deze browser',false,true);return;}
+  try{
+    $('connect').disabled=true;
+    status('Selecteer de thermometer…');
+    device=await navigator.bluetooth.requestDevice({
+      acceptAllDevices:true,
+      optionalServices:[SERVICE,0xFFD0,0x1800,0x1801,0x180A]
+    });
+    device.addEventListener('gattserverdisconnected',disconnected);
+    status('Verbinden…');
+    const server=await device.gatt.connect();
+    const service=await server.getPrimaryService(SERVICE);
+    characteristic=await service.getCharacteristic(CHARACTERISTIC);
+    await characteristic.startNotifications();
+    characteristic.addEventListener('characteristicvaluechanged',e=>showTemperatures(e.target.value));
+    $('disconnect').disabled=false;
+    status('Verbonden · '+(device.name||'ICSKY'),true);
+    $('help').textContent='De temperaturen worden automatisch bijgewerkt zodra nieuwe metingen binnenkomen.';
+  }catch(e){
+    $('connect').disabled=false;
+    status('Verbinding mislukt: '+e.message,false,true);
+  }
+}
+function disconnected(){
+  characteristic=null;
+  $('connect').disabled=false;
+  $('disconnect').disabled=true;
+  status('Niet verbonden');
+}
+function disconnect(){if(device?.gatt?.connected)device.gatt.disconnect();else disconnected();}
+$('connect').addEventListener('click',connect);
+$('disconnect').addEventListener('click',disconnect);
+</script>
+</body>
+</html>
